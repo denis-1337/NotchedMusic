@@ -1,6 +1,7 @@
 package de.notchedmusic.core.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.pow
 
 /**
  * Ein komplettes Klangrezept: Vor-Verstärkung und bis zu sechs Bänder.
@@ -46,10 +47,20 @@ data class EqPreset(
 
     var usable =
       normalizedBands().map { band ->
+        val bandwidth = band.bandwidthOctaves.coerceIn(MIN_BANDWIDTH_OCTAVES, MAX_BANDWIDTH_OCTAVES)
+        // Der TMNMT-Bandstopp braucht zusätzlich Platz nach oben: seine obere −3-dB-Grenze liegt
+        // eine halbe Bandbreite über der Mittenfrequenz und darf nicht in Nyquist-Nähe laufen.
+        val bandMaxFrequency =
+          if (band.type == FilterType.TMNMT) {
+            minOf(maxFrequency, sampleRateHz * MAX_SAMPLE_RATE_FRACTION / 2.0.pow(bandwidth / 2.0))
+          } else {
+            maxFrequency
+          }
         band.copy(
-          frequencyHz = band.frequencyHz.coerceIn(MIN_FREQUENCY_HZ, maxFrequency),
+          frequencyHz = band.frequencyHz.coerceIn(MIN_FREQUENCY_HZ, bandMaxFrequency),
           q = band.q.coerceIn(MIN_Q, MAX_Q),
           gainDb = band.gainDb.coerceIn(-MAX_BAND_GAIN_DB, MAX_BAND_GAIN_DB),
+          bandwidthOctaves = bandwidth,
         )
       }
 
@@ -95,6 +106,12 @@ data class EqPreset(
 
     /** Größter Gain eines einzelnen Bandes. */
     const val MAX_BAND_GAIN_DB = 24.0
+
+    /** Schmälste TMNMT-Bandbreite in Oktaven. */
+    const val MIN_BANDWIDTH_OCTAVES = 0.25
+
+    /** Breiteste TMNMT-Bandbreite in Oktaven. */
+    const val MAX_BANDWIDTH_OCTAVES = 1.5
 
     /** Größte Vor-Verstärkung. */
     const val MAX_PRE_GAIN_DB = 12.0

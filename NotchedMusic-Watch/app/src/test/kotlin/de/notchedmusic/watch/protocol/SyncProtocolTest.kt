@@ -25,6 +25,24 @@ class SyncProtocolTest {
   }
 
   @Test
+  fun tmnmtPresetAusDemSyncBleibtVollstaendig() {
+    val preset =
+      EqPreset(
+        id = "p1",
+        name = "TMNMT",
+        bands = listOf(FilterBand(FilterType.TMNMT, 3_150.0, bandwidthOctaves = 0.75)),
+      )
+    val payload = PresetSyncPayload(presets = listOf(preset), activePresetId = "p1")
+
+    assertEquals(payload, SyncProtocol.decode(SyncProtocol.encode(payload)))
+
+    val band = SyncProtocol.validate(payload, sampleRateHz = 48_000.0).presets.first().bands.first()
+    assertEquals(FilterType.TMNMT, band.type)
+    assertEquals(3_150.0, band.frequencyHz, 1e-9)
+    assertEquals(0.75, band.bandwidthOctaves, 1e-9)
+  }
+
+  @Test
   fun validateKlemmtAlleWerteUndLiefertSechsBaender() {
     val preset =
       EqPreset(

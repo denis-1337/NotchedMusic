@@ -19,7 +19,7 @@ SAF library scan
       ↓
 PlaybackEngine (Media3 ExoPlayer)
       ↓
-EqAudioProcessor + EffectChain (biquads, limiter, preamp)
+EqAudioProcessor + EffectChain (filter stages, limiter, preamp)
       ↓
 AudioTrack
 ```
@@ -28,6 +28,49 @@ AudioTrack
 uses fixed working buffers and reads volatile EQ coefficients from the audio thread, so parameter
 changes do not allocate in the sample path. Coefficients are crossfaded when a preset changes to
 avoid clicks.
+
+### Filter stages
+
+A preset band is realised by one of two `FilterStage` implementations, chosen per band:
+
+| Stage | Used for | Arithmetic |
+|---|---|---|
+| `Biquad` | `NOTCH`, `PEAKING`, `LOW_SHELF`, `HIGH_SHELF`, `LOW_CUT`, `HIGH_CUT` (RBJ cookbook, one section) | double coefficients, float state |
+| `Bandstop4` | `TMNMT` (4th-order Butterworth band-stop, two cascaded sections) | double coefficients **and** double state |
+
+When a band changes its type between the two families, the chain rebuilds that stage instead of
+crossfading, because the two families have different internal structures.
+
+#### Bandstop4 (TMNMT combination filter)
+
+Minimum-phase IIR Butterworth band-stop, 4th order (24 dB/octave), two cascaded biquads:
+
+1. Analog prototype: 2nd-order Butterworth low-pass `1/(s² + √2·s + 1)` with the band-stop
+   transformation `s → β·s/(s² + 1)` (normalised, centre 1). Result:
+   `(σ² + 1)² / (σ⁴ + √2βσ³ + (2 + β²)σ² + √2βσ + 1)`, i.e. **double zeros at the centre**
+   (complete cancellation there) and `|H|² = U⁴/(U⁴ + β⁴)` with `U = (ω² − 1)/ω`.
+2. Exact split into two sections `(σ² + pσ + q)(σ² + rσ + 1/q)`; `q > 1` is the real root of
+   `q + 1/q + a²q/(q + 1)² = 2 + β²` with `a = √2β`, then `p = aq/(q + 1)`, `r = a/(q + 1)`.
+   Both sections keep the zeros at the centre frequency, so the filter stays minimum phase
+   (all poles inside the unit circle, all zeros on it).
+3. Bilinear transform of each section with prewarping at `fc`.
+4. `β` is then solved numerically (bisection, 48 steps, coefficients-only – never in the sample
+   path) so that the **digital** −3 dB points land on `fc · 2^(∓BW/2)`. Without that correction the
+   edges drift by up to ~3 dB at centre frequencies near Nyquist.
+
+Verified properties (unit tests in both apps, identical golden coefficient tables):
+
+| Check | Result |
+|---|---|
+| −3 dB at `flow`/`fhigh` | within 1 dB for `fc ≤ 8 kHz`, `BW ≤ 1.0` |
+| Measured bandwidth vs. set bandwidth | within 3 % over the whole allowed parameter range |
+| Attenuation at `fc` | below −140 dB (double zero) |
+| Skirt slope | 12 dB per octave of `U`, the 4th-order Butterworth signature |
+| Stability | all poles inside the unit circle for fs 8–192 kHz, `fc` 20 Hz–20 kHz, `BW` 0.25–1.5 |
+| Passband | within 0.5 dB of unity outside the band |
+
+`EqPreset.validate()` clamps `bandwidthOctaves` to 0.25–1.5 and lowers the centre frequency of a
+`TMNMT` band when its upper edge would come closer than 45 % of the sample rate to Nyquist.
 
 The playback service is a Media3 `MediaSessionService`. Media3 owns the media notification and the
 foreground-service lifecycle. The service is registered with `addSession(session)` and does not

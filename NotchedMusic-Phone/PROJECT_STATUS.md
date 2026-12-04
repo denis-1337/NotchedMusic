@@ -1,7 +1,7 @@
 # Project Status – NotchedMusic Phone
 
-**As of:** November 24th, 2026 (English phone UI, 1.0.2 release)
-**Overall Status:** Working; real Wear Data Layer sync accepted on Pixel 10 ↔ TicWatch Pro 5. The Watch app has been brought up to the same level (three presets, seven filter types,
+**As of:** December 4th, 2026 (TMNMT combination filter, 1.1.0 release)
+**Overall Status:** Working; real Wear Data Layer sync accepted on Pixel 10 ↔ TicWatch Pro 5. The Watch app has been brought up to the same level (three presets, eight filter types,
 Music Mirror).
 
 ---
@@ -11,8 +11,10 @@ Music Mirror).
 The phone app is fully implemented:
 
 - Library via SAF without `MANAGE_EXTERNAL_STORAGE`
-- Media3/ExoPlayer with its own DSP chain (Biquad EQ + stereo-linked limiter)
-- Three presets with six bands each, seven filter types, keyboard entry and bypass
+- Media3/ExoPlayer with its own DSP chain (filter-stage EQ + stereo-linked limiter)
+- Three presets with six bands each, eight filter types, keyboard entry and bypass — including the
+  **TMNMT combination filter** (minimum-phase Butterworth band-stop, 4th order, two cascaded
+  biquads in 64-bit float, controlled only by centre frequency and bandwidth in octaves)
 - Sine tone tester with 1 Hz steps and auto advance
 - Background playback with foreground media notification including cover and transport controls
 - **Real sync** for presets and music via the Wear Data Layer (Bluetooth/Wi-Fi), with
@@ -26,7 +28,7 @@ The phone app is fully implemented:
 - **Background playback:** Media3 manages the media notification and foreground service; incoming calls, hang-ups and screen locks no longer stop playback early.
 - **Service startup recovery:** the activity resumes and playback actions re-start `PlaybackService`; playback can no longer run from the activity without a foreground service after a denied background start.
 
-The watch app under `NotchedMusic-Watch` was migrated to the same data model: three presets, seven filter types, selection only on the watch, and music mirroring with deletion only after a confirmed commit.
+The watch app under `NotchedMusic-Watch` was migrated to the same data model: three presets, eight filter types, selection only on the watch, and music mirroring with deletion only after a confirmed commit.
 
 ---
 
@@ -75,9 +77,10 @@ gradlew.bat :app:lintDebug
 | App volume 0–100% / −60…0 dB | finished | Slider tested (50% = −30 dB, 100% = 0 dB) |
 | Album cover | finished | embedded → Storage → Disk Cache (512 px) → MusicBrainz/iTunes → Placeholder; embedded offline verified |
 | EQ: 3 presets × 6 bands | finished | Default Preset 1: Notch 8 kHz, Q 8, Gain −20; Preset 2: 6 kHz/Q 4; Preset 3 empty |
-| EQ types and input fields | finished | OFF, Notch, Bell, Low Shelf, High Shelf, Lowcut, Highcut; Comma and period |
+| EQ types and input fields | finished | OFF, Notch, Bell, Low Shelf, High Shelf, Lowcut, Highcut, **TMNMT**; Comma and period |
+| TMNMT combination filter | finished | 4th-order Butterworth band-stop, two cascaded biquads, 64-bit float; only centre frequency and bandwidth (octaves, 0.25–1.5, default 0.5); screen shows the −3 dB edges |
 | Bypass | finished | default on; Filter/PreGain are omitted, volume and limiter remain |
-| DSP chain | finished | Biquad transposes DF-II, 128-sample ramp, stereo limiter −1 dBFS |
+| DSP chain | finished | `Biquad` transposed DF-II + `Bandstop4` (TMNMT), 128-sample ramp, stereo limiter −1 dBFS |
 | Clipping display | finished | OK/Limiter/Clip with 400 ms hysteresis; “Clip” triggered red in the emulator |
 | Background service | finished | `MediaSessionService`, FGS type `mediaPlayback`, media notification with cover |
 | Headphone/Media Buttons | finished | `KEYCODE_MEDIA_PAUSE/PLAY/NEXT` control the session correctly |
@@ -259,8 +262,8 @@ Current UI screenshots: [Player](docs/screenshots/Screenshot_phone_player.png), 
    System intervention simulated.
 4. **Release APK is ready, no need for store.** Build and installation are running; is signed
    locally with the debug key. Proguard/R8 is deliberately switched off, there is no store preparation required.
-5. **Instrumented tests are missing.** The 83 tests run on the JVM; the device was accepted
-   manually via adb/uiautomator.
+5. **Instrumented tests are missing.** The 127 tests (99 in `:core`, 28 in `:app`) run on the JVM;
+   the device was accepted manually via adb/uiautomator.
 6. **Online covers** are optional and dependent on tags and network. The app remains without it
    Network fully usable.
 7. **Watch UI testing:** Compose/instrumentation testing for the watch is still open; the
@@ -286,6 +289,22 @@ and was reflected on the watch. Once completed, the test files were removed from
 ---
 
 ## 10. Change history (excerpt)
+
+- **December 4th, TMNMT combination filter** New filter type `TMNMT` in both apps: a minimum-phase
+  IIR Butterworth band-stop of 4th order (24 dB/octave) realised as two cascaded biquad stages in
+  64-bit float (`core/dsp/Bandstop4.kt`, mirrored in the watch). Only centre frequency and bandwidth
+  in octaves (0.25–1.5, default 0.5) are adjustable — no Q, no gain. The −3 dB edges follow
+  `fc · 2^(∓BW/2)`; `β` of the analog prototype is solved by bisection so the **digital** edges land
+  on those targets. The EQ editor shows the two fields plus the computed edges, coefficients are
+  rebuilt immediately on every change and crossfaded over 128 samples. `FilterStage` was introduced
+  so a band can select `Biquad` or `Bandstop4`; the chain rebuilds a stage when the family changes.
+  Tests: 13 new `Bandstop4Test` cases (edges within 1 dB for fc ≤ 8 kHz/BW ≤ 1.0, measured bandwidth
+  within 3 %, attenuation at fc below −140 dB, 12 dB/oct Butterworth skirt, stability for
+  fs 8–192 kHz, golden coefficient table shared with the watch), four new `EqChainTest` cases
+  (deep cancellation, edge −3 dB, type switch rebuild, bypass), validation/clamping tests and
+  codec plus sync round-trip for `bandwidthOctaves`. Verified on the API 37 emulator: TMNMT
+  selectable, fields `CENTER`/`BANDWIDTH` only, edge text `2378–6727 Hz` for 4000 Hz/1.5 oct,
+  survives app restart, playback continues without exceptions.
 
 - **17:44-18:00** Scaffold, versions from local Gradle cache, `:core` model/DSP/protocol.
 - **18:00-19:00** `:app` data layer, scanner, playback, media3, UI, sync mock.

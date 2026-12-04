@@ -1,5 +1,6 @@
 package de.notchedmusic.core.model
 
+import de.notchedmusic.core.dsp.Bandstop4
 import kotlin.test.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -77,6 +78,51 @@ class PresetValidationTest {
       ),
     )
     assertEquals(1, preset.activeBands().size)
+  }
+
+  @Test
+  fun tmnmtWerteWerdenGeklemmt() {
+    val preset =
+      EqPreset(
+        "x",
+        "x",
+        bands =
+          listOf(
+            FilterBand(FilterType.TMNMT, 1_000.0, bandwidthOctaves = 0.01),
+            FilterBand(FilterType.TMNMT, 1_000.0, bandwidthOctaves = 9.0),
+          ),
+      )
+    val bands = preset.validate(48_000.0).bands
+    assertEquals(EqPreset.MIN_BANDWIDTH_OCTAVES, bands[0].bandwidthOctaves, 1e-9)
+    assertEquals(EqPreset.MAX_BANDWIDTH_OCTAVES, bands[1].bandwidthOctaves, 1e-9)
+  }
+
+  @Test
+  fun tmnmtMittenfrequenzWeichtVorNyquistZurueck() {
+    val preset =
+      EqPreset("x", "x", bands = listOf(FilterBand(FilterType.TMNMT, 20_000.0, bandwidthOctaves = 1.5)))
+    val band = preset.validate(44_100.0).bands.first()
+    val limit = 44_100.0 * EqPreset.MAX_SAMPLE_RATE_FRACTION
+    assertTrue(
+      "Obere Bandgrenze ${band.upperEdgeHz} Hz muss auf $limit Hz geklemmt sein",
+      band.upperEdgeHz <= limit + 1e-9,
+    )
+    // Der Bandstopp muss mit den geklemmten Werten durchrechnen, ohne zu scheitern.
+    assertEquals(2, Bandstop4.coefficients(44_100.0, band.frequencyHz, band.bandwidthOctaves).size)
+  }
+
+  @Test
+  fun tmnmtStandardBreiteIstEineHalbeOktave() {
+    assertEquals(0.5, FilterBand().bandwidthOctaves, 1e-9)
+    assertTrue(FilterBand(type = FilterType.TMNMT).usesBandwidth)
+    assertTrue(!FilterBand(type = FilterType.NOTCH).usesBandwidth)
+  }
+
+  @Test
+  fun bandgrenzenFolgenDerOktavformel() {
+    val band = FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 1.0)
+    assertEquals(707.1067811865476, band.lowerEdgeHz, 1e-9)
+    assertEquals(1_414.2135623730951, band.upperEdgeHz, 1e-9)
   }
 
   @Test

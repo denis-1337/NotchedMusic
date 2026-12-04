@@ -27,6 +27,36 @@ class SettingsCodecTest {
   }
 
   @Test
+  fun tmnmtBandUeberstehtSpeichernUndLaden() {
+    val preset =
+      EqPreset(
+        id = "p1",
+        name = "TMNMT",
+        bands = listOf(FilterBand(type = FilterType.TMNMT, frequencyHz = 2_500.0, bandwidthOctaves = 0.75)),
+      )
+    val settings =
+      AppSettings(
+        presets = listOf(preset) + DefaultPresets.three().drop(1),
+        activePresetId = "p1",
+      )
+    val decoded = SettingsCodec.decode(SettingsCodec.encode(settings))
+    assertEquals(settings, decoded)
+    assertEquals(0.75, decoded.presets.first().bands.first().bandwidthOctaves, 1e-9)
+  }
+
+  @Test
+  fun altesJsonOhneBandbreiteBekommtStandardbreite() {
+    val text =
+      """
+      {"version":2,"presets":[{"id":"p1","name":"Alt","preGainDb":0.0,"bands":
+      [{"type":"TMNMT","frequencyHz":1500.0,"q":1.0,"gainDb":0.0,"enabled":true}]}]}
+      """.trimIndent()
+    val band = SettingsCodec.decode(text).presets.first().bands.first()
+    assertEquals(FilterType.TMNMT, band.type)
+    assertEquals(FilterBand.DEFAULT_BANDWIDTH_OCTAVES, band.bandwidthOctaves, 1e-9)
+  }
+
+  @Test
   fun kaputtesJsonFaelltAufDefaultsZurueck() {
     assertEquals(AppSettings(), SettingsCodec.decode("kaputt"))
     assertEquals(AppSettings(), SettingsCodec.decode(null))

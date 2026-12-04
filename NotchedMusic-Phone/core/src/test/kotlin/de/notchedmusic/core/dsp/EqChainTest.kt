@@ -103,6 +103,81 @@ class EqChainTest {
     for (value in stereo) assertTrue(value.isFinite())
   }
 
+  @Test
+  fun tmnmtLoeschtImPresetDieMittenfrequenz() {
+    val preset =
+      EqPreset(
+        "p1",
+        "TMNMT",
+        bands = listOf(FilterBand(FilterType.TMNMT, 4_000.0, bandwidthOctaves = 0.5)),
+      )
+    assertTrue(
+      "TMNMT muss 4 kHz fast vollständig tilgen, war ${attenuationAt(preset, 4_000.0)}",
+      attenuationAt(preset, 4_000.0) < 0.001,
+    )
+    assertEquals(0.707, attenuationAt(preset, 4_000.0 * 2.0.pow(-0.25)), 0.05)
+    assertEquals(0.707, attenuationAt(preset, 4_000.0 * 2.0.pow(0.25)), 0.05)
+    assertTrue("Fern der Mittenfrequenz bleibt der Durchlass", attenuationAt(preset, 1_000.0) > 0.99)
+  }
+
+  @Test
+  fun typwechselAufTmnmtBautDieKetteNeu() {
+    val chain = EqChain()
+    val notch = EqPreset("p1", "Notch", bands = listOf(FilterBand(FilterType.NOTCH, 4_000.0, 8.0, -20.0, true)))
+    chain.configure(48_000.0, 1, notch, bypass = false)
+    chain.process(sine(4_000.0, 0.4, 48_000, 4_800))
+
+    // Gleiches Band, gleiche Anzahl, anderer Typ: die Kette muss die Bauform wechseln.
+    val tmnmt =
+      EqPreset("p1", "TMNMT", bands = listOf(FilterBand(FilterType.TMNMT, 4_000.0, bandwidthOctaves = 0.5)))
+    chain.configure(48_000.0, 1, tmnmt, bypass = false)
+    val input = sine(4_000.0, 0.4, 48_000, 24_000)
+    val output = input.copyOf()
+    chain.process(output)
+    assertTrue(
+      "Nach dem Typwechsel muss 4 kHz getilgt sein, war ${rms(output, 12_000) / rms(input, 12_000)}",
+      rms(output, 12_000) / rms(input, 12_000) < 0.001,
+    )
+  }
+
+  @Test
+  fun tmnmtUeberblaestetBeimVerstellen() {
+    val chain = EqChain()
+    val narrow =
+      EqPreset("p1", "Schmal", bands = listOf(FilterBand(FilterType.TMNMT, 1_000.0, bandwidthOctaves = 0.25)))
+    chain.configure(48_000.0, 1, narrow, bypass = false)
+    chain.process(sine(1_000.0, 0.4, 48_000, 4_800))
+
+    val wide =
+      EqPreset("p1", "Breit", bands = listOf(FilterBand(FilterType.TMNMT, 2_000.0, bandwidthOctaves = 1.5)))
+    chain.configure(48_000.0, 1, wide, bypass = false)
+    var previous = 0f
+    for (value in sine(1_000.0, 0.4, 48_000, 4_800)) {
+      val buffer = FloatArray(1) { value }
+      chain.process(buffer)
+      val current = buffer[0]
+      assertTrue("Knackser beim Verstellen: $previous -> $current", abs(current - previous) < 0.4f)
+      previous = current
+    }
+  }
+
+  @Test
+  fun bypassUeberspringtAuchTmnmt() {
+    val preset =
+      EqPreset(
+        "p1",
+        "TMNMT",
+        preGainDb = 6.0,
+        bands = listOf(FilterBand(FilterType.TMNMT, 1_000.0, bandwidthOctaves = 0.5)),
+      )
+    val chain = EqChain()
+    chain.configure(48_000.0, 1, preset, bypass = true)
+    val input = sine(1_000.0, 0.4, 48_000, 4_800)
+    val buffer = input.copyOf()
+    chain.process(buffer)
+    assertCloseArrays(input, buffer, tolerance = 1e-3f)
+  }
+
   private fun attenuationAt(preset: EqPreset, probeHz: Double): Double {
     val chain = EqChain()
     chain.configure(48_000.0, 1, preset, bypass = false)

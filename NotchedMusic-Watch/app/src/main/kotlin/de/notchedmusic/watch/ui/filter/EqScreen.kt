@@ -24,6 +24,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.compose.ui.tooling.preview.WearPreviewDevices
 import de.notchedmusic.watch.model.DefaultPresets
 import de.notchedmusic.watch.model.EqPreset
+import de.notchedmusic.watch.model.FilterType
 import de.notchedmusic.watch.model.WatchSettings
 import de.notchedmusic.watch.ui.theme.Akzent
 import de.notchedmusic.watch.ui.theme.NotchedMusicTheme
@@ -126,9 +127,15 @@ private fun TransformingLazyColumnItemScope.ModeButton(
   )
 }
 
-private fun presetSummary(preset: EqPreset): String {
-  val bands = preset.activeBands().size
-  return if (bands == 0) preset.name else "${preset.name} · $bands"
+/**
+ * Kurztext für den Preset-Knopf: Name, Zahl der wirksamen Bänder – oder `TMNMT`, wenn der
+ * Kombinationssfilter dabei ist. Auf der runden Uhr ist der Platz knapp, deshalb verdrängt die
+ * Kennung des Sonderfilters die Zahl.
+ */
+internal fun presetSummary(preset: EqPreset): String {
+  val bands = preset.activeBands()
+  if (bands.isEmpty()) return preset.name
+  return if (bands.any { it.type == FilterType.TMNMT }) "${preset.name} · TMNMT" else "${preset.name} · ${bands.size}"
 }
 
 @WearPreviewDevices

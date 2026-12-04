@@ -12,7 +12,7 @@ app, and can return EQ listening statistics during sync.
 
 ## 1. Installation
 
-The easiest route for normal users is the [latest GitHub release](https://github.com/denis-1337/NotchedMusic/releases/tag/v1.0.3): download the phone APK and the watch APK from the release assets and install them with Android's package installer. No Android Studio or Gradle setup is required.
+The easiest route for normal users is the [latest GitHub release](https://github.com/denis-1337/NotchedMusic/releases/tag/v1.1.0): download the phone APK and the watch APK from the release assets and install them with Android's package installer. No Android Studio or Gradle setup is required.
 
 The phone and watch apps must use the **same application package identity and signing key** so
 that the Wear Data Layer can find them. The watch app is installed as `de.notchedmusic.phone` but
@@ -75,15 +75,48 @@ The **EQ** tab edits three presets. Each preset has six bands with:
 
 | Parameter | Meaning |
 |---|---|
-| Filter type | `OFF`, `NOTCH`, `PEAKING`, `LOW_SHELF`, `HIGH_SHELF`, `LOW_CUT`, `HIGH_CUT` |
+| Filter type | `OFF`, `NOTCH`, `PEAKING`, `LOW_SHELF`, `HIGH_SHELF`, `LOW_CUT`, `HIGH_CUT`, `TMNMT` |
 | Frequency | Centre/corner frequency in Hz |
-| Q | Filter bandwidth/shape |
+| Q | Filter bandwidth/shape (all types except `TMNMT`) |
+| Bandwidth | Bandwidth in octaves (`TMNMT` only, 0.25–1.5, default 0.5) |
 | Gain | Boost/cut in dB |
 | Preamp | Preset-wide gain trim |
+| Filter active | Per-band on/off switch for direct A/B comparison |
 
 The notch filter is the central tool for notched music listening: it attenuates a narrow band
 while the rest of the spectrum remains. Build the preset slowly and at comfortable volume. Bypass
 is enabled by default; switch it off to hear the processed signal.
+
+### TMNMT combination filter
+
+`TMNMT` is a dedicated band-stop for TMNMT listening. It is a **minimum-phase IIR Butterworth
+band-stop of 4th order** (24 dB/octave), built from **two cascaded biquad sections** and computed
+in 64-bit floating point.
+
+| Control | Behaviour |
+|---|---|
+| Centre frequency (Hz) | numeric field; the frequency that is removed completely |
+| Bandwidth (octaves) | numeric field, 0.25–1.5, default 0.5 |
+| Filter active / EQ bypass | on/off switch for direct comparison |
+
+There is deliberately **no Q control and no gain control** for this type: the two fields above are
+the only parameters, and the screen shows the resulting −3 dB edges directly.
+
+The −3 dB edges are derived from centre frequency `fc` and bandwidth `BW` in octaves:
+
+```
+flow  = fc · 2^(-BW/2)
+fhigh = fc · 2^(+BW/2)
+```
+
+The band between them is attenuated as far as possible: at `fc` the filter has double zeros, so the
+fundamental there is removed completely (measured below −140 dB in the unit tests, i.e. beyond the
+16-bit and 24-bit noise floor of real music). The design is calculated directly from `fc` and `BW` — changing either field recomputes the
+coefficients immediately; latency and clicks while turning the knob are irrelevant. The coefficients are still crossfaded over 128 samples so the running
+audio does not crackle.
+
+Both apps compute the identical filter: the watch has the same class and the same golden
+coefficients in its tests, so a synced preset sounds exactly the same on the watch.
 
 The clip indicator appears when the output reaches the limiter ceiling. Reduce preamp or gain if
 it stays active. Changing presets while audio is playing uses coefficient crossfading to avoid

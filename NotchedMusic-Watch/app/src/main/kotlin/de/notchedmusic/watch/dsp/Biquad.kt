@@ -1,5 +1,6 @@
 package de.notchedmusic.watch.dsp
 
+import de.notchedmusic.watch.model.FilterBand
 import de.notchedmusic.watch.model.FilterType
 import kotlin.math.PI
 import kotlin.math.cos
@@ -9,10 +10,12 @@ import kotlin.math.sin
 /**
  * Biquad zweiten Grades nach dem RBJ-Cookbook in transponierter Direktform II.
  *
- * Alle sieben Filtertypen werden exakt wie in der Phone-App gerechnet. [FilterType.OFF] lässt das
+ * Alle Filtertypen werden exakt wie in der Phone-App gerechnet. [FilterType.OFF] lässt das
  * Signal unverändert; Koeffizientenwechsel werden über [SMOOTHING_SAMPLES] Samples überblendet.
+ * Der TMNMT-Bandstopp 4. Ordnung braucht zwei Stufen und rechnet deshalb in [Bandstop4]; ein
+ * Biquad lehnt ihn mit einer klaren Meldung ab.
  */
-class Biquad(initialType: FilterType = FilterType.PEAKING) {
+class Biquad(initialType: FilterType = FilterType.PEAKING) : FilterStage {
 
   private var type = initialType
   private var sampleRateHzValue = 0.0
@@ -49,16 +52,24 @@ class Biquad(initialType: FilterType = FilterType.PEAKING) {
     gainDb: Double = 0.0,
     type: FilterType? = null,
   ) {
+    this.type = type ?: this.type
     validate(sampleRateHz, frequencyHz, q)
     this.sampleRateHzValue = sampleRateHz
     this.frequencyHzValue = frequencyHz
     this.qValue = q
     this.gainDbValue = gainDb
-    this.type = type ?: this.type
     this.bypassed = this.type == FilterType.OFF
     computeTargetCoefficients()
     snapToTarget()
     reset()
+  }
+
+  override fun configure(sampleRateHz: Double, band: FilterBand) {
+    configure(sampleRateHz, band.frequencyHz, band.q, band.gainDb, band.type)
+  }
+
+  override fun retarget(sampleRateHz: Double, band: FilterBand) {
+    retarget(sampleRateHz, band.frequencyHz, band.q, band.gainDb, band.type)
   }
 
   fun retarget(
@@ -68,18 +79,19 @@ class Biquad(initialType: FilterType = FilterType.PEAKING) {
     gainDb: Double = 0.0,
     type: FilterType? = null,
   ) {
+    this.type = type ?: this.type
     validate(sampleRateHz, frequencyHz, q)
     this.sampleRateHzValue = sampleRateHz
     this.frequencyHzValue = frequencyHz
     this.qValue = q
     this.gainDbValue = gainDb
-    this.type = type ?: this.type
     this.bypassed = this.type == FilterType.OFF
     computeTargetCoefficients()
     startTransition()
   }
 
-  fun process(x: Float): Float {
+  /** Ein Abtastwert durch den Filter. */
+  override fun process(x: Float): Float {
     if (bypassed) return x
     applyRampStep()
     val y = b0 * x + state1
@@ -88,7 +100,8 @@ class Biquad(initialType: FilterType = FilterType.PEAKING) {
     return y
   }
 
-  fun reset() {
+  /** Löscht den Filterzustand. */
+  override fun reset() {
     state1 = 0f
     state2 = 0f
   }
@@ -175,6 +188,15 @@ class Biquad(initialType: FilterType = FilterType.PEAKING) {
         d1 = 0.0
         d2 = 0.0
       }
+      FilterType.TMNMT -> {
+        // Unerreichbar: validate() lehnt TMNMT ab. Der Zweig hält die Auswahl vollständig.
+        n0 = 1.0
+        n1 = 0.0
+        n2 = 0.0
+        d0 = 1.0
+        d1 = 0.0
+        d2 = 0.0
+      }
     }
 
     targetB0 = (n0 / d0).toFloat()
@@ -218,6 +240,9 @@ class Biquad(initialType: FilterType = FilterType.PEAKING) {
   }
 
   private fun validate(sampleRateHz: Double, frequencyHz: Double, q: Double) {
+    require(type != FilterType.TMNMT) {
+      "TMNMT ist ein Bandstopp 4. Ordnung und braucht Bandstop4, nicht Biquad"
+    }
     require(sampleRateHz > 0.0) { "Sample-Rate muss größer als 0 Hz sein, war $sampleRateHz Hz" }
     require(frequencyHz > 0.0) { "Frequenz muss größer als 0 Hz sein, war $frequencyHz Hz" }
     require(frequencyHz < sampleRateHz / 2.0) {

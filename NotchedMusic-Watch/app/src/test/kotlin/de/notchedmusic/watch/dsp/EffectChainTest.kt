@@ -199,6 +199,66 @@ class EffectChainTest {
     assertTrue(energy(loud) > energy(quiet) * 10)
   }
 
+  @Test
+  fun `tmnmt band loescht die mittenfrequenz vollstaendig`() {
+    val tmnmt = FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 0.5)
+    val chain = EffectChain().apply { configure(sampleRateHz, 1, testPreset(bands = listOf(tmnmt))) }
+    val signal = monoSine(1_000.0, amplitude = 0.4f)
+    val filtered = signal.copyOf().also { chain.process(it) }
+
+    // Der Einschwingvorgang bleibt außen vor: verglichen wird die eingeschwungene Hälfte.
+    val settled = FRAMES / 2
+    val ratio = energyFrom(filtered, settled) / energyFrom(signal, settled)
+    assertTrue(
+      "TMNMT muss 1 kHz fast vollständig tilgen, Verhältnis $ratio",
+      ratio < 1e-6,
+    )
+  }
+
+  @Test
+  fun `tmnmt laesst an den bandgrenzen genau die halbe energie durch`() {
+    val tmnmt = FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 0.5)
+    val settled = FRAMES / 2
+    for (probe in doubleArrayOf(tmnmt.lowerEdgeHz, tmnmt.upperEdgeHz)) {
+      val chain = EffectChain().apply { configure(sampleRateHz, 1, testPreset(bands = listOf(tmnmt))) }
+      val signal = monoSine(probe, amplitude = 0.4f)
+      val filtered = signal.copyOf().also { chain.process(it) }
+      val ratio = energyFrom(filtered, settled) / energyFrom(signal, settled)
+      assertTrue("Bei $probe Hz muss die Leistung etwa halbiert sein, war $ratio", kotlin.math.abs(ratio - 0.5) < 0.05)
+    }
+  }
+
+  @Test
+  fun `typwechsel von notch auf tmnmt baut die kette neu auf`() {
+    val chain = EffectChain().apply { configure(sampleRateHz, 1, testPreset(bands = listOf(band))) }
+    repeat(4) { chain.process(monoSine(band.frequencyHz, amplitude = 0.4f)) }
+
+    val tmnmt = FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 0.5)
+    chain.configure(sampleRateHz, 1, testPreset(bands = listOf(tmnmt)))
+    val signal = monoSine(1_000.0, amplitude = 0.4f)
+    val filtered = signal.copyOf().also { chain.process(it) }
+    val settled = FRAMES / 2
+    val ratio = energyFrom(filtered, settled) / energyFrom(signal, settled)
+    assertTrue(
+      "Nach dem Typwechsel muss die Auslöschung viel tiefer sein als beim einfachen Notch, Verhältnis $ratio",
+      ratio < 1e-6,
+    )
+  }
+
+  @Test
+  fun `bypass laesst auch ein tmnmt band unberuehrt`() {
+    val tmnmt = FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 0.5)
+    val chain = EffectChain().apply {
+      configure(sampleRateHz, 1, testPreset(bands = listOf(tmnmt), preGainDb = 6.0), bypass = true)
+    }
+    val signal = monoSine(1_000.0, amplitude = 0.2f)
+    val filtered = signal.copyOf().also { chain.process(it) }
+    assertTrue(
+      "Im Bypass darf TMNMT nicht dämpfen: ${energy(filtered)} vs ${energy(signal)}",
+      kotlin.math.abs(energy(filtered) - energy(signal)) / energy(signal) < 1e-4,
+    )
+  }
+
   private fun monoSine(frequencyHz: Double, amplitude: Float = 1f): FloatArray =
     FloatArray(FRAMES) { index ->
       (amplitude * sin(2 * PI * frequencyHz * index / sampleRateHz)).toFloat()
@@ -215,6 +275,13 @@ class EffectChainTest {
   private fun energy(values: FloatArray): Double {
     var sum = 0.0
     values.forEach { sum += it.toDouble() * it.toDouble() }
+    return sum
+  }
+
+  /** Energie ab [from] – damit das Einschwingen des Filters nicht mitgemessen wird. */
+  private fun energyFrom(values: FloatArray, from: Int): Double {
+    var sum = 0.0
+    for (index in from until values.size) sum += values[index].toDouble() * values[index].toDouble()
     return sum
   }
 

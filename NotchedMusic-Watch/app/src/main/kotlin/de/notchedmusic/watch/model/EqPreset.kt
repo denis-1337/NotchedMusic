@@ -1,6 +1,7 @@
 package de.notchedmusic.watch.model
 
 import kotlinx.serialization.Serializable
+import kotlin.math.pow
 
 /**
  * Ein komplettes Klangrezept: Vor-Verstärkung und bis zu sechs Bänder.
@@ -39,10 +40,20 @@ data class EqPreset(
 
     var usable =
       normalizedBands().map { band ->
+        val bandwidth = band.bandwidthOctaves.coerceIn(MIN_BANDWIDTH_OCTAVES, MAX_BANDWIDTH_OCTAVES)
+        // Der TMNMT-Bandstopp braucht Platz nach oben: seine obere −3-dB-Grenze liegt eine halbe
+        // Bandbreite über der Mittenfrequenz und darf nicht in Nyquist-Nähe laufen.
+        val bandMaxFrequency =
+          if (band.type == FilterType.TMNMT) {
+            minOf(maxFrequency, sampleRateHz * MAX_SAMPLE_RATE_FRACTION / 2.0.pow(bandwidth / 2.0))
+          } else {
+            maxFrequency
+          }
         band.copy(
-          frequencyHz = band.frequencyHz.coerceIn(MIN_FREQUENCY_HZ, maxFrequency),
+          frequencyHz = band.frequencyHz.coerceIn(MIN_FREQUENCY_HZ, bandMaxFrequency),
           q = band.q.coerceIn(MIN_Q, MAX_Q),
           gainDb = band.gainDb.coerceIn(-MAX_BAND_GAIN_DB, MAX_BAND_GAIN_DB),
+          bandwidthOctaves = bandwidth,
         )
       }
 
@@ -73,6 +84,12 @@ data class EqPreset(
     const val MIN_Q = 0.1
     const val MAX_Q = 30.0
     const val MAX_BAND_GAIN_DB = 24.0
+
+    /** Schmälste TMNMT-Bandbreite in Oktaven – wie auf dem Phone. */
+    const val MIN_BANDWIDTH_OCTAVES = 0.25
+
+    /** Breiteste TMNMT-Bandbreite in Oktaven – wie auf dem Phone. */
+    const val MAX_BANDWIDTH_OCTAVES = 1.5
     const val MAX_PRE_GAIN_DB = 12.0
     const val MAX_TOTAL_BOOST_DB = 12.0
     val DEFAULT_FREQUENCIES_HZ: List<Double> = listOf(60.0, 250.0, 1_000.0, 4_000.0, 8_000.0, 12_000.0)

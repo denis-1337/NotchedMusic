@@ -1,5 +1,6 @@
 package de.notchedmusic.core.dsp
 
+import de.notchedmusic.core.model.FilterBand
 import de.notchedmusic.core.model.FilterType
 import kotlin.math.PI
 import kotlin.math.cos
@@ -13,11 +14,12 @@ import kotlin.math.sin
  * übernommen. Koeffizientenwechsel werden über [SMOOTHING_SAMPLES] Samples überblendet, damit
  * ein Preset- oder Reglerwechsel bei laufender Musik nicht knackt.
  *
- * Alle sieben Filtertypen der App werden hier behandelt. [FilterType.OFF] lässt das Signal
+ * Alle Filtertypen außer [FilterType.TMNMT] werden hier behandelt. [FilterType.OFF] lässt das Signal
  * unverändert; die Kette überspringt solche Bänder ohnehin, aber ein einzelner Biquad bleibt
- * auch allein benutzbar.
+ * auch allein benutzbar. Der TMNMT-Bandstopp 4. Ordnung braucht zwei Stufen und rechnet deshalb
+ * in [Bandstop4]; ein Biquad lehnt ihn mit einer klaren Meldung ab.
  */
-class Biquad {
+class Biquad : FilterStage {
 
   private var type = FilterType.PEAKING
   private var sampleRateHzValue = 0.0
@@ -58,6 +60,7 @@ class Biquad {
     gainDb: Double = 0.0,
     type: FilterType = FilterType.PEAKING,
   ) {
+    this.type = type
     validate(sampleRateHz, frequencyHz, q)
     this.sampleRateHzValue = sampleRateHz
     this.frequencyHzValue = frequencyHz
@@ -81,6 +84,7 @@ class Biquad {
     gainDb: Double = 0.0,
     type: FilterType = FilterType.PEAKING,
   ) {
+    this.type = type
     validate(sampleRateHz, frequencyHz, q)
     this.sampleRateHzValue = sampleRateHz
     this.frequencyHzValue = frequencyHz
@@ -92,8 +96,17 @@ class Biquad {
     startTransition()
   }
 
+  /** Richtet den Biquad auf ein Preset-Band ein – ohne TMNMT. */
+  override fun configure(sampleRateHz: Double, band: FilterBand) {
+    configure(sampleRateHz, band.frequencyHz, band.q, band.gainDb, band.type)
+  }
+
+  override fun retarget(sampleRateHz: Double, band: FilterBand) {
+    retarget(sampleRateHz, band.frequencyHz, band.q, band.gainDb, band.type)
+  }
+
   /** Ein Abtastwert durch den Filter. */
-  fun process(x: Float): Float {
+  override fun process(x: Float): Float {
     if (bypassed) return x
     applyRampStep()
     val y = b0 * x + state1
@@ -103,7 +116,7 @@ class Biquad {
   }
 
   /** Löscht den Filterzustand. */
-  fun reset() {
+  override fun reset() {
     state1 = 0f
     state2 = 0f
   }
@@ -190,6 +203,15 @@ class Biquad {
         d1 = 0.0
         d2 = 0.0
       }
+      FilterType.TMNMT -> {
+        // Unerreichbar: validate() lehnt TMNMT ab. Der Zweig hält die Auswahl vollständig.
+        n0 = 1.0
+        n1 = 0.0
+        n2 = 0.0
+        d0 = 1.0
+        d1 = 0.0
+        d2 = 0.0
+      }
     }
 
     targetB0 = (n0 / d0).toFloat()
@@ -233,6 +255,9 @@ class Biquad {
   }
 
   private fun validate(sampleRateHz: Double, frequencyHz: Double, q: Double) {
+    require(type != FilterType.TMNMT) {
+      "TMNMT ist ein Bandstopp 4. Ordnung und braucht Bandstop4, nicht Biquad"
+    }
     require(sampleRateHz > 0.0) { "Sample-Rate muss größer als 0 Hz sein, war $sampleRateHz Hz" }
     require(frequencyHz > 0.0) { "Frequenz muss größer als 0 Hz sein, war $frequencyHz Hz" }
     require(frequencyHz < sampleRateHz / 2.0) {

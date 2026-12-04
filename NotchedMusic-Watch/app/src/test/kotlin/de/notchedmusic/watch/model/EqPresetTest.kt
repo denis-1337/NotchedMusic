@@ -34,15 +34,59 @@ class EqPresetTest {
   }
 
   @Test
-  fun `alle sieben filtertypen sind lesbar`() {
+  fun `alle filtertypen inklusive tmnmt sind lesbar`() {
     val types = FilterType.entries
+    assertTrue("TMNMT muss im Modell der Uhr existieren", FilterType.TMNMT in types)
 
     for (type in types) {
       val band = FilterBand(type = type, frequencyHz = 1_000.0, q = 1.0, gainDb = 2.0)
       val encoded = json.encodeToString(FilterBand.serializer(), band)
       assertEquals(band, json.decodeFromString(FilterBand.serializer(), encoded))
     }
-    assertEquals(7, types.size)
+    assertEquals(8, types.size)
+  }
+
+  @Test
+  fun `tmnmt bandbreite wird auf 0 25 bis 1 5 oktaven geklemmt`() {
+    val preset =
+      EqPreset(
+        id = "p1",
+        name = "Test",
+        bands =
+          listOf(
+            FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 0.01),
+            FilterBand(type = FilterType.TMNMT, frequencyHz = 1_000.0, bandwidthOctaves = 12.0),
+          ),
+      )
+
+    val bands = preset.validate(48_000.0).bands
+    assertEquals(EqPreset.MIN_BANDWIDTH_OCTAVES, bands[0].bandwidthOctaves, 1e-9)
+    assertEquals(EqPreset.MAX_BANDWIDTH_OCTAVES, bands[1].bandwidthOctaves, 1e-9)
+  }
+
+  @Test
+  fun `tmnmt weicht mit breitem band vor nyquist zurueck`() {
+    val preset =
+      EqPreset(
+        id = "p1",
+        name = "Test",
+        bands = listOf(FilterBand(type = FilterType.TMNMT, frequencyHz = 20_000.0, bandwidthOctaves = 1.5)),
+      )
+
+    val band = preset.validate(44_100.0).bands.first()
+    val limit = 44_100.0 * EqPreset.MAX_SAMPLE_RATE_FRACTION
+    assertTrue("Obere Bandgrenze ${band.upperEdgeHz} Hz muss ≤ $limit Hz sein", band.upperEdgeHz <= limit + 1e-9)
+  }
+
+  @Test
+  fun `altes json ohne bandbreite nutzt eine halbe oktave`() {
+    val text = """{"type":"TMNMT","frequencyHz":1500.0,"q":1.0,"gainDb":0.0,"enabled":true}"""
+
+    val band = json.decodeFromString(FilterBand.serializer(), text)
+
+    assertEquals(FilterType.TMNMT, band.type)
+    assertEquals(FilterBand.DEFAULT_BANDWIDTH_OCTAVES, band.bandwidthOctaves, 1e-9)
+    assertTrue(band.usesBandwidth)
   }
 
   @Test

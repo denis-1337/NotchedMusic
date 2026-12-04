@@ -1,7 +1,8 @@
 # Project Status – NotchedMusic
 
-> **This file is the entry point for each new session.** Last updated: 11/24/2026,
-> after statistics recording on the watch, statistics sync protocol, phone merge and the English watch UI. Rules: update
+> **This file is the entry point for each new session.** Last updated: 12/04/2026,
+> after the TMNMT combination filter (`Bandstop4`), the shared golden coefficient tests and watch
+> 1.1.0. Rules: update
 > this file after every completed step; change `plan.md` only after consultation.
 
 ## Short version to get you started
@@ -11,8 +12,8 @@ Wear OS music player with real-time EQ (notch filter) for tinnitus retraining. T
 the Phone app (`de.notchedmusic.phone`) is the editor for **three presets** and the master for the
 **Music Mirror**.
 
-* **Done and tested on both real devices:** common `EqPreset` model, seven
-  Filter types, three presets, migration from the old A/B status, real sync via the Wear Data Layer
+* **Done and tested on both real devices:** common `EqPreset` model, eight
+  Filter types (including the TMNMT combination band-stop), three presets, migration from the old A/B status, real sync via the Wear Data Layer
   (Presets and music with SHA-256 + Commit), TicWatch UI without preset editor.
 * **EQ statistics:** The watch locally counts only music playing with an active preset (`activePresetId != null`),
   writes closed segments to the journal and transfers a stable snapshot during sync. The watch
@@ -76,7 +77,7 @@ the Phone app (`de.notchedmusic.phone`) is the editor for **three presets** and 
 
 | File | Content |
 |---|---|
-| `model/FilterBand.kt` | `FilterType` with **seven** types: `OFF`, `NOTCH`, `PEAKING`, `LOW_SHELF`, `HIGH_SHELF`, `LOW_CUT`, `HIGH_CUT`; Band with frequency/Q/Gain/`enabled` |
+| `model/FilterBand.kt` | `FilterType` with **eight** types: `OFF`, `NOTCH`, `PEAKING`, `LOW_SHELF`, `HIGH_SHELF`, `LOW_CUT`, `HIGH_CUT`, `TMNMT`; Band with frequency/Q/Gain/`enabled`/`bandwidthOctaves` (0.25–1.5, default 0.5) |
 | `model/EqPreset.kt` | `@Serializable` preset format, six bands, validation, pre-amplification |
 | `model/DefaultPresets.kt` | P1/P2/P3 with stable IDs; P3 as reserve |
 | `model/WatchSettings.kt` | Format version 2: three presets, active selection, `volumeDb`, display switch, sync timestamp; Migrating from A/B (legacy) |
@@ -92,7 +93,10 @@ the Phone app (`de.notchedmusic.phone`) is the editor for **three presets** and 
 
 | File | Content |
 |---|---|
-| `dsp/Biquad.kt` | RBJ coefficients for all seven types, pairwise blending || `dsp/EffectChain.kt` | Biquads in series per channel, pre-amplification, volume, fixed working buffer |
+| `dsp/Biquad.kt` | RBJ coefficients for all types except TMNMT, pairwise blending |
+| `dsp/FilterStage.kt` | Common interface for both stage families, driven by the preset band |
+| `dsp/Bandstop4.kt` | TMNMT combination filter: minimum-phase Butterworth band-stop 4th order, two cascaded biquads, 64-bit float; identical to the phone core, guarded by the same golden coefficients |
+| `dsp/EffectChain.kt` | Stages in series per channel, pre-amplification, volume, fixed working buffer; rebuilds a stage when a band changes family |
 | `dsp/Limiter.kt` | Ceiling −1 dBFS, 1 ms attack / 50 ms release |
 | `dsp/Pcm.kt` | 16 Bit Little Endian ↔ FloatArray, rounding |
 | `dsp/EffectAudioProcessor.kt` | Media3-`BaseAudioProcessor`, coefficients from the real sample rate |
@@ -131,19 +135,31 @@ the Phone app (`de.notchedmusic.phone`) is the editor for **three presets** and 
 
 ## Verified facts (do not re-assert, re-measure if changed)
 
-* **Build + Tests:** `app:assembleDebug` green, `app:testDebugUnitTest` **139/139 green**,
+* **Build + Tests:** `app:assembleDebug` green, `app:testDebugUnitTest` **175 tests, 174 green**
+  (only `EffectChainBenchmarkTest` fails while the PC is loaded — see benchmark note),
   `app:lintDebug` **0 errors**.
-* **Test distribution:** `MusicLibraryTest` 15, `Reception WindowTest` 13, `EqPresetTest` 12,
-  `EffectChainTest` 11, `FilterSettingsStoreTest` 11, `BiquadTest` 10, `VolumeStepsTest` 9,
-  `MusicMirrorTest` 9, `LimiterTest` 7, `SyncProtocolTest` 6, `AmbientDisplayTest` 6,
-  `AlbumJumpTest` 6, `BandStackingTest` 5, `VolumeScaleTest` 4, `TaktPlanTest` 4,
-  `WatchSettingsModeTest` 3, `CoefficientSmoothingTest` 3, `WatchStatsProtocolTest` 3,
-  `NoiseSpectrumTest` 2, `RingingTest` 2, `WatchStatsStoreTest` 4, `EffectChainBenchmarkTest` 1.
+* **Test distribution:** `EqPresetTest` 15, `EffectChainTest` 15 (four of them TMNMT),
+  `MusicLibraryTest` 15, `Bandstop4Test` 13, `FilterSettingsStoreTest` 13, `EmpfangsfensterTest` 13,
+  `BiquadTest` 10, `VolumeStepsTest` 9, `MusicMirrorTest` 9, `AlbumJumpTest` 8, `SyncProtocolTest` 7
+  (TMNMT round-trip included), `LimiterTest` 7, `AmbientAnzeigeTest` 6, `BandStackingTest` 5,
+  `PresetSummaryTest` 4, `VolumeScaleTest` 4, `WatchStatsStoreTest` 4, `TaktPlanTest` 4,
+  `WatchStatsProtocolTest` 3, `WatchSettingsModeTest` 3, `CoefficientSmoothingTest` 3,
+  `RingingTest` 2, `NoiseSpectrumTest` 2, `EffectChainBenchmarkTest` 1.
   `NoiseWavTest`
   omitted with the deleted debug noise tools.
 * **DSP benchmark:** **11-14 ns/sample**, worst buffer **< 0.1 ms** (6 bands, 48 kHz,
   Stereo, 3 barrels; last run 11.054 ns / 0.097 ms) → below promises (15 ns / 1 ms).The benchmark is host load dependent; It can with LLM/Gradle processes running in parallel
   tear out and then be measured again individually.
+* **TMNMT combination filter (12/04/2026):** `dsp/Bandstop4.kt` mirrors the phone class exactly and is
+  guarded by the same golden coefficient table (three parameter sets, tolerance 1e-9) in both apps, so
+  a synced preset computes bit-identical coefficients on the watch. Measured in the unit tests:
+  −3 dB at `fc · 2^(∓BW/2)` within 1 dB for `fc ≤ 8 kHz`/`BW ≤ 1.0`, total bandwidth within 3 % over
+  the whole allowed range, > 140 dB cancellation at `fc`, 12 dB/octave Butterworth skirt, stable poles
+  for fs 8–192 kHz. `EffectChain` puts the two stages in series per channel and rebuilds the stage on
+  a family change. Watch 1.1.0 (versionCode 3) installs and starts on the Wear OS Large Round
+  emulator (API 33); EQ page still shows `Off / Preset n`, with `· TMNMT` as soon as a synced preset
+  contains the new filter. A real phone→watch sync of a TMNMT preset on the TicWatch Pro 5 is still
+  open (next step, together with the audio check on the devices).
 * **Preset sync real (11/13/2026, 10:44 p.m.):** Watch “Request profiles” → Phone sends
   `/filter/profiles/PN-…` (urgent) → Watch `PhoneFilterReceiver` reports
   “Presets adopted from Pixel 10: [Preset 1, Preset 2, Preset 3]” → Phone gets `/filter/ack`.

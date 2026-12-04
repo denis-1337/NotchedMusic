@@ -462,6 +462,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
       FilterType.HIGH_SHELF -> "High-Shelf"
       FilterType.LOW_CUT -> "Lowcut"
       FilterType.HIGH_CUT -> "Highcut"
+      FilterType.TMNMT -> "TMNMT band-stop (4th order)"
     }
 
   fun formatVolumePercent(db: Float): Int = ((db + 60f) / 60f * 100f).toInt().coerceIn(0, 100)

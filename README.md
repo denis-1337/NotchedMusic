@@ -62,6 +62,11 @@ from the phone.
 
 - **Notched music listening** — three editable EQ presets with six bands, notch filters, preamp,
   bypass mode and a clipping indicator.
+- **TMNMT combination filter** — an extra filter type: a minimum-phase Butterworth band-stop of
+  4th order (24 dB/octave) as two cascaded biquads in 64-bit float, controlled only by centre
+  frequency and bandwidth in octaves (0.25–1.5, default 0.5). The −3 dB edges sit at
+  `fc · 2^(∓BW/2)` and the centre frequency is cancelled completely. Both apps compute the same
+  coefficients, so a synced preset sounds identically on the watch.
 - **Real-time DSP** — biquad filter chain and stereo limiter running directly in the Media3 audio
   sink, with fixed working buffers and no allocations in the sample path.
 - **Local library playback** — SAF-based folder access, recursive scanning, album/artist covers,
@@ -89,8 +94,8 @@ from the phone.
 Ready-to-install signed APKs are attached to the repository releases, so no development setup is
 required:
 
-- [**NotchedMusic v1.0.3 release**](https://github.com/denis-1337/NotchedMusic/releases/tag/v1.0.3)
-  — phone 1.0.2 APK, watch 1.0.1 APK and SHA-256 checksums.
+- [**NotchedMusic v1.1.0 release**](https://github.com/denis-1337/NotchedMusic/releases/tag/v1.1.0)
+  — phone 1.1.0 APK, watch 1.1.0 APK and SHA-256 checksums.
 
 Download the phone APK and the watch APK and install them with Android's package installer. The watch app is a standalone player with its own real-time notch filtering; it does not
 need the phone nearby for playback. A release also includes the current compiled APK binaries for

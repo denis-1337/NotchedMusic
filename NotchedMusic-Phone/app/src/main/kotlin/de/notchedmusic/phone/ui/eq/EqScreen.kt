@@ -186,7 +186,9 @@ private fun BandChip(
       fontSize = 10.sp,
       maxLines = 1,
     )
-    Text("${band.frequencyHz.toInt()} Hz · $stateText", color = MutedGrey, fontSize = 9.sp, maxLines = 1)
+    val measure =
+      if (band.usesBandwidth) "${band.frequencyHz.toInt()} Hz · ${formatNumber(band.bandwidthOctaves, 2)} oct" else "${band.frequencyHz.toInt()} Hz"
+    Text("$measure · $stateText", color = MutedGrey, fontSize = 9.sp, maxLines = 1)
   }
 }
 
@@ -199,6 +201,7 @@ private fun shortType(type: FilterType): String =
     FilterType.HIGH_SHELF -> "HI-SHLF"
     FilterType.LOW_CUT -> "LOWCUT"
     FilterType.HIGH_CUT -> "HIGHCUT"
+    FilterType.TMNMT -> "TMNMT"
   }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -266,44 +269,87 @@ private fun BandEditor(
     }
 
     Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      NumberField(
-        label = "FREQ",
-        value = band.frequencyHz,
-        unit = "Hz",
-        decimals = 0,
-        modifier = Modifier.weight(1f),
-        onValueChange = { value ->
-          onBandChange { it.copy(frequencyHz = value.coerceIn(MIN_FREQUENCY_HZ, MAX_FREQUENCY_HZ)) }
-        },
+    if (band.usesBandwidth) {
+      // TMNMT hat bewusst nur zwei Regler: Mittenfrequenz und Bandbreite in Oktaven.
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NumberField(
+          label = "CENTER",
+          value = band.frequencyHz,
+          unit = "Hz",
+          decimals = 0,
+          modifier = Modifier.weight(1f),
+          onValueChange = { value ->
+            onBandChange { it.copy(frequencyHz = value.coerceIn(MIN_FREQUENCY_HZ, MAX_FREQUENCY_HZ)) }
+          },
+        )
+        NumberField(
+          label = "BANDWIDTH",
+          value = band.bandwidthOctaves,
+          unit = "oct",
+          decimals = 2,
+          modifier = Modifier.weight(1f),
+          onValueChange = { value ->
+            onBandChange {
+              it.copy(bandwidthOctaves = value.coerceIn(MIN_BANDWIDTH_OCTAVES, MAX_BANDWIDTH_OCTAVES))
+            }
+          },
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+      Text(
+        text =
+          "Band-stop filter 4th order (24 dB/oct). −3 dB at " +
+            "${band.lowerEdgeHz.toInt()}–${band.upperEdgeHz.toInt()} Hz, " +
+            "full cut at ${band.frequencyHz.toInt()} Hz.",
+        color = MutedGrey,
+        fontSize = 10.sp,
       )
-      NumberField(
-        label = "Q",
-        value = band.q,
-        unit = "",
-        decimals = 2,
-        modifier = Modifier.weight(1f),
-        onValueChange = { value -> onBandChange { it.copy(q = value.coerceIn(MIN_Q, MAX_Q)) } },
+      Text(
+        text = "No Q, no gain: center frequency and bandwidth in octaves are the only controls.",
+        color = MutedGrey,
+        fontSize = 10.sp,
       )
-      NumberField(
-        label = "GAIN",
-        value = band.gainDb,
-        unit = "dB",
-        decimals = 1,
-        modifier = Modifier.weight(1f),
-        onValueChange = { value ->
-          onBandChange { it.copy(gainDb = value.coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)) }
-        },
+    } else {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NumberField(
+          label = "FREQ",
+          value = band.frequencyHz,
+          unit = "Hz",
+          decimals = 0,
+          modifier = Modifier.weight(1f),
+          onValueChange = { value ->
+            onBandChange { it.copy(frequencyHz = value.coerceIn(MIN_FREQUENCY_HZ, MAX_FREQUENCY_HZ)) }
+          },
+        )
+        NumberField(
+          label = "Q",
+          value = band.q,
+          unit = "",
+          decimals = 2,
+          modifier = Modifier.weight(1f),
+          onValueChange = { value -> onBandChange { it.copy(q = value.coerceIn(MIN_Q, MAX_Q)) } },
+        )
+        NumberField(
+          label = "GAIN",
+          value = band.gainDb,
+          unit = "dB",
+          decimals = 1,
+          modifier = Modifier.weight(1f),
+          onValueChange = { value ->
+            onBandChange { it.copy(gainDb = value.coerceIn(-MAX_GAIN_DB, MAX_GAIN_DB)) }
+          },
+        )
+      }
+
+      Spacer(Modifier.height(8.dp))
+      Text("Q: lower value = wider, higher value = narrower.", color = MutedGrey, fontSize = 10.sp)
+      Text(
+        if (band.usesGain) "Gain applies to Bell and Shelves." else "Gain is ignored for this type.",
+        color = MutedGrey,
+        fontSize = 10.sp,
       )
     }
-
-    Spacer(Modifier.height(8.dp))
-    Text("Q: lower value = wider, higher value = narrower.", color = MutedGrey, fontSize = 10.sp)
-    Text(
-      if (band.usesGain) "Gain applies to Bell and Shelves." else "Gain is ignored for this type.",
-      color = MutedGrey,
-      fontSize = 10.sp,
-    )
 
     Spacer(Modifier.height(12.dp))
     NumberField(
@@ -320,6 +366,9 @@ private fun BandEditor(
       text =
         when {
           band.type == FilterType.OFF || !band.enabled -> "This band is off."
+          band.usesBandwidth && band.upperEdgeHz > 19_000.0 ->
+            "Upper band edge ${band.upperEdgeHz.toInt()} Hz is above the playback limit – " +
+            "playback lowers the center frequency so the band stays away from Nyquist."
           band.frequencyHz > 15_000.0 -> "Frequency is very high – at 44.1 kHz the Nyquist limit applies."
           else -> "Changes apply immediately to current playback."
         },
@@ -410,3 +459,5 @@ private const val MIN_Q = 0.1
 private const val MAX_Q = 30.0
 private const val MAX_GAIN_DB = 24.0
 private const val MAX_PRE_GAIN_DB = 12.0
+private const val MIN_BANDWIDTH_OCTAVES = 0.25
+private const val MAX_BANDWIDTH_OCTAVES = 1.5

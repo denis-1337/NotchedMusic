@@ -1,6 +1,7 @@
 package de.notchedmusic.core.dsp
 
 import de.notchedmusic.core.model.EqPreset
+import de.notchedmusic.core.model.FilterBand
 import de.notchedmusic.core.model.FilterType
 import kotlin.math.abs
 import kotlin.math.pow
@@ -9,7 +10,8 @@ import kotlin.math.pow
  * Die komplette Klangkette, sample-genau in dieser Reihenfolge:
  *
  * 1. **Vor-Verstärkung** des Presets (nur wenn der EQ aktiv ist),
- * 2. **bis zu sechs Biquads pro Kanal**,
+ * 2. **bis zu sechs Bänder pro Kanal** – TMNMT-Bänder als Bandstopp 4. Ordnung aus zwei Stufen,
+ *    alle anderen als einzelner Biquad,
  * 3. **Hör-Lautstärke** der App (weich geregelt),
  * 4. **Limiter** mit Decke −1 dBFS.
  *
@@ -21,7 +23,8 @@ import kotlin.math.pow
  */
 class EqChain {
 
-  private var filters: Array<Biquad> = emptyArray()
+  private var filters: Array<FilterStage> = emptyArray()
+  private var configuredTypes: List<FilterType> = emptyList()
   private var channelCount = 0
   private var bandCount = 0
   private var preGain = 1f
@@ -64,31 +67,30 @@ class EqChain {
     this.limiter.configure(sampleRateHz, channelCount)
     this.volumeStep = (1.0 / (sampleRateHz * VOLUME_RAMP_SECONDS)).toFloat()
 
-    if (filters.size != channelCount * bands.size) {
-      filters =
-        Array(channelCount * bands.size) { position ->
-          val band = bands[position % bands.size]
-          Biquad().apply {
-            configure(sampleRateHz, band.frequencyHz, band.q, band.gainDb, band.type)
-          }
+    if (filters.size != channelCount * bands.size || configuredTypes != bands.map { it.type }) {
+      filters = Array(channelCount * bands.size) { position -> stageFor(bands[position % bands.size]).apply {
+          configure(sampleRateHz, bands[position % bands.size])
         }
+      }
+      configuredTypes = bands.map { it.type }
       reset()
     } else {
       for (channel in 0 until channelCount) {
         val offset = channel * bands.size
         for (index in bands.indices) {
-          val band = bands[index]
-          filters[offset + index].retarget(
-            sampleRateHz,
-            band.frequencyHz,
-            band.q,
-            band.gainDb,
-            band.type,
-          )
+          filters[offset + index].retarget(sampleRateHz, bands[index])
         }
       }
     }
   }
+
+  /**
+   * Wählt die Bauform zum Band: TMNMT braucht [Bandstop4] (zwei Stufen), alles andere einen
+   * einzelnen [Biquad]. Wechselt der Typ, muss die Kette neu aufgebaut werden – die weiche
+   * Überblendung funktioniert nur innerhalb derselben Bauform.
+   */
+  private fun stageFor(band: FilterBand): FilterStage =
+    if (band.type == FilterType.TMNMT) Bandstop4() else Biquad()
 
   /**
    * App-eigene Hör-Lautstärke in dB (0 = voll, −60 = praktisch stumm).
@@ -112,6 +114,8 @@ class EqChain {
     val gain = preGain
     var peak = 0f
 
+    // Lokal gehalten: das Stufenarray darf im Sample-Pfad nicht jedes Sample neu gelesen werden.
+    val stages = filters
     var frame = 0
     while (frame < frames) {
       var channel = 0
@@ -121,7 +125,7 @@ class EqChain {
         val filterOffset = channel * bandCount
         var bandIndex = 0
         while (bandIndex < bandCount) {
-          value = filters[filterOffset + bandIndex].process(value)
+          value = stages[filterOffset + bandIndex].process(value)
           bandIndex++
         }
         val scaled = value * volume
